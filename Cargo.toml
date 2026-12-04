@@ -1,0 +1,16 @@
+[package]
+name = "kvcache"
+version = "0.1.0"
+edition = "2021"
+description = "Block-based KV prefix cache with hash-chain and radix-tree backends"
+
+[lib]
+name = "kvcache"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sim"
+path = "src/bin/sim.rs"
+
+[profile.release]
+opt-level = 3
