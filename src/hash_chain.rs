@@ -366,11 +366,17 @@ impl PrefixCache for HashChainCache {
         eprintln!("  top-5 accessed blocks:");
         for (block, count) in &top5 {
             let rc = pool.refcount(*block);
-            eprintln!("    block {}: access_count={}, refcount={}", block, count, rc);
+            eprintln!(
+                "    block {}: access_count={}, refcount={}",
+                block, count, rc
+            );
         }
 
         // Eviction queue state
-        eprintln!("  evictable queue: {:?}", self.evictable.iter().take(8).collect::<Vec<_>>());
+        eprintln!(
+            "  evictable queue: {:?}",
+            self.evictable.iter().take(8).collect::<Vec<_>>()
+        );
         eprintln!("  indexed blocks: {}", pool.cached_count());
         eprintln!("  free blocks:    {}", pool.free_count());
         eprintln!("===============================");

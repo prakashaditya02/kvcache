@@ -557,7 +557,10 @@ impl PrefixCache for RadixCache {
         eprintln!("  top-5 accessed blocks:");
         for (block, count) in &top5 {
             let rc = pool.refcount(*block);
-            eprintln!("    block {}: access_count={}, refcount={}", block, count, rc);
+            eprintln!(
+                "    block {}: access_count={}, refcount={}",
+                block, count, rc
+            );
         }
 
         // Node structure summary

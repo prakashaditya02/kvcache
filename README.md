@@ -32,7 +32,7 @@ and a deterministic workload simulator compares the backends.
 ### 🔍 Key Insights From Results
 
 - **Both backends (hash-chain/radix) produce IDENTICAL results** across all
-  workloads and capacities - verified by 16 formal differential tests
+  workloads and capacities - verified by differential tests
 - **`rag` achieves the highest hit rate (84.4%)** due to strong prefix reuse
   from 64-token preamble + 160-token documents shared across queries
 - **`system_prompt` holds at 79%** even under capacity pressure (64 blocks)
@@ -112,6 +112,28 @@ cargo run --release --bin sim -- \
   --prompts '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16|1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16|...'
 ```
 
+### 📝 Plain-Text Demo (presentation: 95%+ hit rate)
+
+Load a paragraph from a file instead of token IDs. Words are tokenized
+deterministically (lowercased, punctuation stripped, identical words share one
+ID) and repeated `--repeat` times:
+
+```bash
+# 420-word paragraph, repeated 30x -> 95.7% overall, 99.0% steady-state
+cargo run --release --bin sim -- --text-file examples/large_context.txt --repeat 30
+
+# Realistic variant: shared context + unique 16-token question per request
+cargo run --release --bin sim -- --text-file examples/large_context.txt --repeat 10 --suffix-words 16
+# -> overall 85.9%, steady-state 95.4%
+
+# Show the word -> token ID mapping
+cargo run --release --bin sim -- --text-file examples/large_context.txt --repeat 30 --show-tokens | head -15
+```
+
+Per-request output shows request 1 as a cold miss (`matched = 0`) and requests
+2..N at 99.0% (only the 4-token partial tail is recomputed; the 26 full blocks
+are reused). Both backends produce identical numbers.
+
 ### 📜 CLI Options
 
 | Option | Default | Description |
@@ -123,6 +145,12 @@ cargo run --release --bin sim -- \
 | `--seed` | `1` | Random seed for workload generation |
 | `--no-verify` | (verify on) | Skip per-request KV verification (~5x faster) |
 | `--csv` | (off) | Emit CSV rows instead of formatted table |
+| `--prompts` | (off) | Custom token-ID workload, e.g. `'0,1,2,3\|4,5,6,7,8'` |
+| `--text-file` | (off) | Paragraph file for the plain-text demo (word tokenizer + repeat) |
+| `--repeat` | `30` | Requests generated from `--text-file` |
+| `--suffix-words` | `0` | Unique trailing words per text request (`0` = identical repeats, max hit rate) |
+| `--show-tokens` | (off) | Print the word -> token ID mapping |
+| `--debug` | (off) | Print per-backend debug logs (block state, access counts) |
 
 ### 📦 Build & Test
 
@@ -133,7 +161,7 @@ cargo build
 # Build (release - faster simulation)
 cargo build --release
 
-# Run all 16 correctness tests
+# Run all 20 correctness tests
 cargo test
 
 # Run simulator with options
@@ -151,18 +179,21 @@ cargo run --release --bin sim -- --blocks 64 --workload chat
 | `src/radix.rs` | Compressed block-trie backend (leaf LRU) |
 | `src/sequence.rs` | Token history + block table |
 | `src/kv.rs` | KV batches, synthetic KV, two-layer toy transformer |
-| `src/sim/` | Deterministic workloads, runner, metrics |
+| `src/sim/` | Deterministic workloads, runner, metrics, text tokenizer |
+| `src/sim/text.rs` | Word tokenizer + text-file workload builder |
+| `examples/large_context.txt` | 420-word paragraph for the plain-text demo |
 | `src/bin/sim.rs` | Comparison CLI |
 | `tests/oracle.rs` | Logits/KV equivalence, fork and eviction checks |
 | `tests/differential.rs` | Both backends on every workload/capacity |
 | `tests/lifecycle.rs` | Sharing, OOM, invalid append, teardown leaks |
 
-### ✅ Test Suite (16 tests total)
+### ✅ Test Suite (20 tests total)
 
+- **Unit tests (9)**: Hash-chain share/evict, radix split/match/evict, 4 word-tokenizer tests
 - **Oracle tests (5)**: Self-consistency, shared KV, fork, eviction pressure, logits equivalence
 - **Differential tests (1)**: Both backends agree on all 5 workloads × 4 capacities
 - **Lifecycle tests (5)**: Sharing, OOM, invalid append, teardown leaks, empty sequence
-- **All 16 tests pass** - verifies K/V cache correctness across all backends and workloads
+- **All 20 tests pass** - verifies K/V cache correctness across all backends and workloads
 
 ### 🎯 Project Goals Demonstrated
 
@@ -189,7 +220,7 @@ Added `--prompts` flag to simulate user-input sentence sequences:
 ### 🔗 Repository & CI
 
 - **GitHub**: https://github.com/anomalyco/kvcache
-- **Continuous Integration**: All 16 tests pass on every push
+- **Continuous Integration**: All 20 tests pass on every push
 - **License**: MIT (or whatever license is appropriate)
 
 ### 📚 References

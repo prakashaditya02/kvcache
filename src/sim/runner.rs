@@ -32,13 +32,52 @@ pub fn run_workload(
     workload: &Workload,
     verify: bool,
 ) -> Result<RunReport, CacheError> {
+    Ok(run_workload_verbose(strategy, cache, workload, verify)?.report)
+}
+
+/// Per-request match detail alongside the aggregate report.
+pub struct VerboseReport {
+    pub report: RunReport,
+    /// Tokens served from cache per request.
+    pub matched: Vec<usize>,
+    /// Prompt length per request.
+    pub prompt_lens: Vec<usize>,
+}
+
+impl VerboseReport {
+    /// Hit rate excluding the first (cold) request.
+    pub fn steady_state_hit_rate(&self) -> f64 {
+        if self.matched.len() < 2 {
+            return self.report.stats.hit_rate();
+        }
+        let matched: usize = self.matched[1..].iter().sum();
+        let total: usize = self.prompt_lens[1..].iter().sum();
+        if total == 0 {
+            0.0
+        } else {
+            matched as f64 / total as f64
+        }
+    }
+}
+
+/// Replay a workload through one backend, keeping per-request match counts.
+pub fn run_workload_verbose(
+    strategy: &str,
+    cache: &mut dyn PrefixCache,
+    workload: &Workload,
+    verify: bool,
+) -> Result<VerboseReport, CacheError> {
     let kv_cfg = cache.config().kv;
     let started = Instant::now();
+    let mut matched = Vec::with_capacity(workload.prompts.len());
+    let mut prompt_lens = Vec::with_capacity(workload.prompts.len());
     for (req, prompt) in workload.prompts.iter().enumerate() {
-        let (mut seq, matched) = cache.start_sequence(prompt);
-        if matched < prompt.len() {
-            let suffix = synthetic_kv(prompt, matched, kv_cfg);
-            cache.append(&mut seq, &prompt[matched..], &suffix)?;
+        let (mut seq, matched_tokens) = cache.start_sequence(prompt);
+        matched.push(matched_tokens);
+        prompt_lens.push(prompt.len());
+        if matched_tokens < prompt.len() {
+            let suffix = synthetic_kv(prompt, matched_tokens, kv_cfg);
+            cache.append(&mut seq, &prompt[matched_tokens..], &suffix)?;
         }
         if verify {
             let expected = synthetic_kv(prompt, 0, kv_cfg);
@@ -62,12 +101,16 @@ pub fn run_workload(
     }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     let stats = cache.stats();
-    Ok(RunReport {
-        workload: workload.name.clone(),
-        strategy: strategy.to_string(),
-        blocks: cache.config().num_blocks,
-        block_size: cache.config().block_size,
-        stats,
-        elapsed_ms,
+    Ok(VerboseReport {
+        report: RunReport {
+            workload: workload.name.clone(),
+            strategy: strategy.to_string(),
+            blocks: cache.config().num_blocks,
+            block_size: cache.config().block_size,
+            stats,
+            elapsed_ms,
+        },
+        matched,
+        prompt_lens,
     })
 }

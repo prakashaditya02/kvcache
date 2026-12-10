@@ -120,14 +120,7 @@ impl BlockPool {
         self.k_base(block, layer) + self.cfg.block_size * self.cfg.head_elems()
     }
 
-    pub fn write_token(
-        &mut self,
-        block: BlockId,
-        slot: usize,
-        layer: usize,
-        k: &[f32],
-        v: &[f32],
-    ) {
+    pub fn write_token(&mut self, block: BlockId, slot: usize, layer: usize, k: &[f32], v: &[f32]) {
         assert!(slot < self.cfg.block_size);
         let he = self.cfg.head_elems();
         assert_eq!(k.len(), he);
