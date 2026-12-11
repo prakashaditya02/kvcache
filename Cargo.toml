@@ -12,5 +12,9 @@ path = "src/lib.rs"
 name = "sim"
 path = "src/bin/sim.rs"
 
+[[bin]]
+name = "dashboard"
+path = "src/bin/dashboard.rs"
+
 [profile.release]
 opt-level = 3

@@ -14,6 +14,25 @@ The cache owns a fixed KV arena. It does not run a model; callers supply the K/V
 tensors. A toy two-layer transformer provides an end-to-end correctness oracle,
 and a deterministic workload simulator compares the backends.
 
+## 🖥️ Web Dashboard
+
+Interactive simulator UI — every parameter configurable, custom texts supported,
+zero extra dependencies (std-only HTTP server, page works offline):
+
+```bash
+cargo run --release --bin dashboard
+# open http://127.0.0.1:8080/
+# custom port: cargo run --release --bin dashboard -- --port 9000
+```
+
+- **Cache panel**: backend (`both`/`hash`/`radix`), capacity blocks (16–1024 slider),
+  block size, seed, verify toggle
+- **Input tabs**: built-in workloads · custom token IDs (`1,2,3|4,5,6`) ·
+  custom text (paste any paragraph, set repeat + unique suffix words, or load the 420-word example)
+- **Run** → summary cards, full results table, per-request hit-rate bars (req 1 cold, 2..N steady-state)
+- **Sweep 32/64/128/256** → capacity chart showing e.g. `rag` collapsing 84% → 15% under pressure
+- Every run shows its `curl -X POST /api/run …` equivalent for reproducibility
+
 ## 📊 Simulation Results (Seed 1, Default 256 blocks, 16 tokens/block)
 
 | workload        | strategy    | blocks | requests  | prompt_tok    | hit%  | prefill_tok  | evictions |

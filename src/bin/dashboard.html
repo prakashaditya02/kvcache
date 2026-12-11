@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kvcache — simulation dashboard</title>
+<style>
+  :root { --bg:#0f1419; --panel:#1a222c; --border:#2c3a48; --txt:#e8eef4; --mut:#9fb0c0;
+          --acc:#4cc38a; --acc2:#6aa8ff; --warn:#ffb454; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.45 system-ui,sans-serif; }
+  header { padding:18px 24px; border-bottom:1px solid var(--border); }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:var(--mut); }
+  main { display:grid; grid-template-columns:360px 1fr; gap:16px; padding:16px 24px 40px; max-width:1400px; margin:0 auto; }
+  @media (max-width:900px){ main{grid-template-columns:1fr;} }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  .card h2 { margin:0 0 10px; font-size:14px; text-transform:uppercase; letter-spacing:.06em; color:var(--mut); }
+  label { display:block; margin:10px 0 4px; color:var(--mut); font-size:12px; }
+  select, input[type=number], input[type=text], textarea {
+    width:100%; background:#0d1319; color:var(--txt); border:1px solid var(--border);
+    border-radius:6px; padding:7px 9px; font:inherit; }
+  textarea { font-family:ui-monospace,monospace; font-size:12px; resize:vertical; }
+  input[type=range]{ width:100%; }
+  .row { display:flex; gap:8px; } .row > * { flex:1; }
+  .tabs { display:flex; gap:6px; margin-bottom:8px; }
+  .tabs button { flex:1; padding:7px; border-radius:6px; border:1px solid var(--border);
+    background:#0d1319; color:var(--mut); cursor:pointer; }
+  .tabs button.on { background:var(--acc); color:#06281a; font-weight:700; border-color:var(--acc); }
+  .btn { display:inline-block; padding:9px 14px; border-radius:8px; border:0; cursor:pointer;
+    font-weight:700; font-size:14px; margin:6px 6px 0 0; }
+  .btn.go { background:var(--acc); color:#06281a; } .btn.alt { background:#243142; color:var(--txt); }
+  .btn:disabled { opacity:.5; cursor:wait; }
+  .statgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px; }
+  .stat { background:#0d1319; border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+  .stat b { font-size:22px; } .stat span { color:var(--mut); font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; margin-top:8px; }
+  th,td { padding:6px 8px; border-bottom:1px solid var(--border); text-align:right; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--mut); font-weight:600; }
+  .bars { display:flex; align-items:flex-end; gap:2px; height:110px; background:#0d1319;
+    border:1px solid var(--border); border-radius:8px; padding:8px; overflow-x:auto; margin-top:8px; }
+  .bar { min-width:8px; flex:1; border-radius:3px 3px 0 0; }
+  .bar.h { background:var(--acc); } .bar.r { background:var(--acc2); }
+  .legend { color:var(--mut); font-size:12px; margin-top:6px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 10px; }
+  #status { color:var(--warn); min-height:1.2em; margin-top:8px; }
+  details { margin-top:8px; } summary { cursor:pointer; color:var(--mut); }
+  code { background:#0d1319; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>kvcache — simulation dashboard</h1>
+  <p>hash-chain vs radix prefix cache · hit rate, prefill, evictions · all parameters configurable, custom texts supported</p>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>Cache</h2>
+      <label>Backend strategy</label>
+      <select id="strategy">
+        <option value="both" selected>both (compare)</option>
+        <option value="hash">hash-chain (vLLM-style)</option>
+        <option value="radix">radix (SGLang-style)</option>
+      </select>
+      <label>Capacity: <span id="blocksVal">256</span> blocks</label>
+      <input type="range" id="blocks" min="16" max="1024" step="16" value="256">
+      <div class="row">
+        <div><label>Block size (tokens)</label>
+          <select id="blockSize">
+            <option>8</option><option selected>16</option><option>32</option>
+            <option>64</option><option>128</option><option>256</option>
+          </select></div>
+        <div><label>Seed</label><input type="number" id="seed" value="1" min="0"></div>
+      </div>
+      <label><input type="checkbox" id="verify" checked style="width:auto"> verify cached K/V per request</label>
+    </div>
+
+    <div class="card">
+      <h2>Input</h2>
+      <div class="tabs">
+        <button id="tabW" class="on">Built-in</button><button id="tabP">Token IDs</button><button id="tabT">Text</button>
+      </div>
+      <div id="panelW">
+        <label>Workload</label>
+        <select id="workload">
+          <option value="all" selected>all (5 workloads)</option>
+          <option>system_prompt</option><option>chat</option><option>rag</option>
+          <option>random</option><option>prefix_storm</option>
+        </select>
+      </div>
+      <div id="panelP" hidden>
+        <label>Custom prompts — <code>|</code> separates requests, <code>,</code> separates token IDs</label>
+        <textarea id="prompts" rows="4">1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16|1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16|1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16</textarea>
+      </div>
+      <div id="panelT" hidden>
+        <label>Shared context paragraph (tokenized word-by-word, repeated per request)</label>
+        <textarea id="contextText" rows="6">Prefix caching stores key value tensors so repeated prompts reuse work. Shared system prompts and retrieved documents hit the cache while unique questions miss and recompute.</textarea>
+        <div class="row">
+          <div><label>Repeat (requests)</label><input type="number" id="repeat" value="10" min="1" max="200"></div>
+          <div><label>Unique suffix words/req</label><input type="number" id="suffixWords" value="0" min="0" max="64"></div>
+        </div>
+        <button class="btn alt" id="loadExample" type="button">Load 420-word example</button>
+      </div>
+      <button class="btn go" id="run">▶ Run simulation</button>
+      <button class="btn alt" id="sweep">Sweep 32/64/128/256 blocks</button>
+      <div id="status"></div>
+    </div>
+
+    <div class="card">
+      <h2>How to read this</h2>
+      <div style="font-size:12.5px;color:var(--mut)">
+        Request 1 is always a cold miss. <b style="color:var(--txt)">Steady-state (req 2..N)</b>
+        is the honest number for repeated context. <code>rag</code> (84%) and
+        <code>system_prompt</code> (79%) win by prefix reuse; <code>random</code> is 0% by design.
+        Both backends must agree — any divergence is a bug.
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="card"><h2>Summary</h2><div class="statgrid" id="cards"><span style="color:var(--mut)">Run a simulation to see results.</span></div></div>
+    <div class="card"><h2>Results table</h2><div style="overflow-x:auto"><table id="tbl"></table></div></div>
+    <div class="card"><h2>Per-request hit rate</h2><div id="charts"></div></div>
+    <div class="card" id="sweepCard" hidden><h2>Capacity sweep — hit % vs blocks</h2><div style="overflow-x:auto"><table id="sweepTbl"></table></div><div id="sweepBars"></div></div>
+    <div class="card"><h2>curl</h2>
+      <details><summary>Reproduce any run from the terminal</summary><code id="curl" style="word-break:break-all"></code></details>
+    </div>
+  </section>
+</main>
+<script>
+let mode = 'workload';
+const $ = id => document.getElementById(id);
+$('blocks').oninput = e => $('blocksVal').textContent = e.target.value;
+function setMode(m){ mode=m;
+  $('tabW').classList.toggle('on', m==='workload');
+  $('tabP').classList.toggle('on', m==='prompts');
+  $('tabT').classList.toggle('on', m==='text');
+  $('panelW').hidden = m!=='workload'; $('panelP').hidden = m!=='prompts'; $('panelT').hidden = m!=='text';
+}
+$('tabW').onclick=()=>setMode('workload'); $('tabP').onclick=()=>setMode('prompts'); $('tabT').onclick=()=>setMode('text');
+$('loadExample').onclick = async () => {
+  const r = await fetch('/api/example-text'); const t = await r.text();
+  if (r.ok) $('contextText').value = t;
+};
+function params(sweep){
+  const p = new URLSearchParams();
+  p.set('strategy', $('strategy').value);
+  p.set('blocks', $('blocks').value);
+  p.set('block_size', $('blockSize').value);
+  p.set('seed', $('seed').value);
+  p.set('verify', $('verify').checked ? '1':'0');
+  if (sweep) { p.set('blocks_list','32,64,128,256'); }
+  if (mode==='prompts') p.set('prompts', $('prompts').value);
+  else if (mode==='text') { p.set('text', $('contextText').value);
+    p.set('repeat', $('repeat').value); p.set('suffix_words', $('suffixWords').value); }
+  else p.set('workload', $('workload').value);
+  return p;
+}
+function curlShow(p, sweep){
+  $('curl').textContent = `curl -X POST ${location.origin}/api/${sweep?'sweep':'run'} -d '${p.toString().slice(0,400)}'`;
+}
+async function post(api, p){
+  const r = await fetch('/api/'+api, {method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:p});
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+function render(data){
+  const R = data.results;
+  $('cards').innerHTML = R.map(r=>`<div class="stat"><span>${r.workload} · ${r.strategy}</span><br><b>${(r.hit_rate*100).toFixed(1)}%</b> hit<br><span>steady-state ${(r.steady_state*100).toFixed(1)}% · prefill ${r.prefill_tokens} · evict ${r.evictions} · ${r.ms.toFixed(1)} ms</span></div>`).join('');
+  $('tbl').innerHTML = `<tr><th>workload</th><th>strategy</th><th>blocks</th><th>reqs</th><th>prompt_tok</th><th>hit%</th><th>steady%</th><th>prefill</th><th>evict</th><th>peak</th><th>ms</th></tr>` +
+    R.map(r=>`<tr><td>${r.workload}</td><td>${r.strategy}</td><td>${r.blocks}</td><td>${r.requests}</td><td>${r.prompt_tokens}</td><td>${(r.hit_rate*100).toFixed(1)}</td><td>${(r.steady_state*100).toFixed(1)}</td><td>${r.prefill_tokens}</td><td>${r.evictions}</td><td>${r.peak}</td><td>${r.ms.toFixed(1)}</td></tr>`).join('');
+  $('charts').innerHTML = R.map((r,i)=>{
+    const bars = r.matched.map((m,k)=>{
+      const len = r.prompt_lens[k]||1, pct = (m/len*100);
+      const cls = r.strategy==='radix' ? 'r' : 'h';
+      return `<div class="bar ${cls}" style="height:${Math.max(3,pct)}%" title="req ${k+1}: ${m}/${len} = ${pct.toFixed(1)}%"></div>`;
+    }).join('');
+    return `<div class="legend"><i style="background:${r.strategy==='radix'?'var(--acc2)':'var(--acc)'}"></i>${r.workload} · ${r.strategy} — per-request hit% (req 1 cold, 2..N steady)</div><div class="bars">${bars}</div>`;
+  }).join('');
+}
+$('run').onclick = async () => {
+  const p = params(false); curlShow(p,false);
+  $('run').disabled = true; $('status').textContent = 'running…';
+  try { render(await post('run', p)); $('status').textContent = ''; }
+  catch(e){ $('status').textContent = 'error: '+e.message; }
+  $('run').disabled = false;
+};
+$('sweep').onclick = async () => {
+  const p = params(true); curlShow(p,true);
+  $('sweep').disabled = true; $('status').textContent = 'sweeping 32/64/128/256…';
+  try {
+    const data = await post('sweep', p);
+    const R = data.results;
+    const blocks = [...new Set(R.map(r=>r.blocks))].sort((a,b)=>a-b);
+    const keys = [...new Set(R.map(r=>r.workload+'|'+r.strategy))];
+    $('sweepTbl').innerHTML = `<tr><th>blocks</th>`+keys.map(k=>`<th>${k.replace('|',' · ')}</th>`).join('')+`</tr>`+
+      blocks.map(b=>`<tr><td>${b}</td>`+keys.map(k=>{
+        const r = R.find(x=>x.blocks===b && (x.workload+'|'+x.strategy)===k);
+        return `<td>${r?(r.hit_rate*100).toFixed(1):'—'}</td>`;
+      }).join('')+`</tr>`).join('');
+    $('sweepCard').hidden = false;
+    $('sweepBars').innerHTML = `<div class="legend">hit% by capacity (taller = better reuse under pressure)</div>` +
+      blocks.map(b=>{
+        const rs = R.filter(x=>x.blocks===b);
+        const avg = rs.reduce((s,x)=>s+x.hit_rate,0)/Math.max(1,rs.length);
+        return `<div style="margin:4px 0"><span style="display:inline-block;width:90px"> ${b} blocks</span><span style="display:inline-block;height:14px;width:${(avg*100).toFixed(1)*2.4}px;max-width:70%;background:var(--acc);border-radius:3px;vertical-align:middle"></span> <span>${(avg*100).toFixed(1)}% avg</span></div>`;
+      }).join('');
+    render(data);
+    $('status').textContent = '';
+  } catch(e){ $('status').textContent = 'error: '+e.message; }
+  $('sweep').disabled = false;
+};
+</script>
+</body>
+</html>
