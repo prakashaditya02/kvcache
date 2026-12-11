@@ -1,5 +1,5 @@
 """Local, dependency-free dashboard for the original Rust simulator."""
-import csv, io, json, os, re, shutil, subprocess, tempfile, threading, webbrowser
+import csv, io, json, os, re, shutil, subprocess, tempfile, threading, time, webbrowser
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -8,6 +8,8 @@ HERE = Path(__file__).resolve().parent
 EXE = ROOT / 'target' / 'release' / ('sim.exe' if os.name == 'nt' else 'sim')
 LOCK = threading.Lock()
 WORKLOADS = {'all','system_prompt','chat','rag','random','prefix_storm'}
+WORKLOAD_LIST = ['system_prompt','chat','rag','random','prefix_storm']
+SWEEP_BLOCKS = [32,64,128,256]
 
 
 def integer(data, key, low, high):
@@ -67,33 +69,152 @@ def parse_text(output, blocks, block_size):
     return rows, details, vocab
 
 
-def run(data):
-    blocks=integer(data,'blocks',1,1024); bs=integer(data,'block_size',1,256)
-    if blocks*bs > 65536: raise ValueError('Choose a cache capacity of at most 65,536 token slots.')
-    strategy=data.get('strategy'); mode=data.get('mode'); workload=data.get('workload')
-    if strategy not in ('hash','radix','both'): raise ValueError('Invalid strategy.')
-    if mode not in ('text','workload'): raise ValueError('Invalid mode.')
-    args=['--strategy',strategy,'--blocks',str(blocks),'--block-size',str(bs)]
-    if data.get('verify') is False: args.append('--no-verify')
+def _sim(args, timeout=180):
+    """Run the Rust simulator once; return (stdout, elapsed_ms)."""
+    start = time.monotonic()
+    p = subprocess.run([executable(), *args], cwd=ROOT, capture_output=True,
+                       text=True, encoding='utf-8', errors='replace', timeout=timeout)
+    ms = (time.monotonic() - start) * 1000
+    if p.returncode:
+        raise RuntimeError('Simulator failed. If memory is insufficient, increase capacity.\n' + p.stderr[-3500:])
+    return p.stdout, ms
+
+
+def _selected_workloads(data):
+    """Workload multi-select: a list of benchmark names, or all of them."""
+    wls = data.get('workloads')
+    if isinstance(wls, list) and wls:
+        sel = [w for w in wls if w in WORKLOAD_LIST]
+        if not sel:
+            raise ValueError('Invalid workloads.')
+        if 'all' in wls or len(sel) == len(WORKLOAD_LIST):
+            return WORKLOAD_LIST
+        return sel
+    workload = data.get('workload', 'all')
+    if workload not in WORKLOADS:
+        raise ValueError('Invalid workload.')
+    return WORKLOAD_LIST if workload == 'all' else [workload]
+
+
+def _validate_prompts(s):
+    if not isinstance(s, str) or not s.strip():
+        raise ValueError('Enter custom token IDs like 1,2,3|4,5,6.')
+    if len(s) > 100000:
+        raise ValueError('Custom prompts too long (maximum 100,000 characters).')
+    if re.search(r'[^0-9,\s|]', s):
+        raise ValueError('Custom prompts may only contain digits, commas and | separators.')
+    seqs = [x.strip() for x in s.split('|') if x.strip()]
+    if not seqs or len(seqs) > 500:
+        raise ValueError('Provide 1\u2013500 prompt sequences separated by |.')
+    total = 0
+    for x in seqs:
+        toks = [t for t in x.split(',') if t.strip()]
+        if not toks:
+            raise ValueError('Empty sequence in custom prompts.')
+        if len(toks) > 4096:
+            raise ValueError('Each custom prompt must be at most 4096 tokens.')
+        total += len(toks)
+    if total > 100000:
+        raise ValueError('Custom prompts exceed 100,000 tokens in total.')
+    return s.strip()
+
+
+def parse_prompts(output, blocks, bs, ms):
+    found = {}
+    for m in re.finditer(r'^workload=(\S+) strategy=(\S+) blocks=(\d+) block_size=(\d+) request=(\d+) prompt_tokens=(\d+) matched=(\d+) hit%=[\d.]+% evictions=(\d+)\s*$', output, re.M):
+        st, req, total, hit, ev = m.group(2), int(m.group(5)), int(m.group(6)), int(m.group(7)), int(m.group(8))
+        found.setdefault(st, []).append((req, total, hit, ev))
+    if not found:
+        raise RuntimeError('No custom-prompt results in simulator output.')
+    rows, details = [], []
+    for st, reqs in found.items():
+        reqs.sort()
+        total = sum(t for _, t, _, _ in reqs)
+        hit = sum(h for _, _, h, _ in reqs)
+        later_total = sum(t for _, t, _, _ in reqs[1:])
+        later_hit = sum(h for _, _, h, _ in reqs[1:])
+        rows.append(dict(workload='custom', strategy=st, blocks=blocks, block_size=bs,
+                         requests=len(reqs), prompt_tokens=total, cached_tokens=hit,
+                         prefill_tokens=total - hit, hit_rate=hit / total if total else 0,
+                         evictions=reqs[-1][3], peak_in_use=None, cached_blocks=None,
+                         final_free=None, elapsed_ms=ms,
+                         steady_rate=later_hit / later_total if later_total else None))
+        for req, t, h, _ in reqs:
+            details.append({'request': req, 'tokens': t, 'matched': h, 'new': t - h, 'strategy': st})
+    return rows, details
+
+
+def execute(data, blocks):
+    """Run one configuration at a given block capacity."""
+    bs = integer(data, 'block_size', 1, 256)
+    if blocks * bs > 65536:
+        raise ValueError('Choose a cache capacity of at most 65,536 token slots.')
+    strategy = data.get('strategy')
+    mode = data.get('mode')
+    if strategy not in ('hash', 'radix', 'both'):
+        raise ValueError('Invalid strategy.')
+    if mode not in ('text', 'workload', 'prompts'):
+        raise ValueError('Invalid mode.')
+    args = ['--strategy', strategy, '--blocks', str(blocks), '--block-size', str(bs)]
+    if data.get('verify') is False:
+        args.append('--no-verify')
     with tempfile.TemporaryDirectory(prefix='kv_dashboard_') as temp:
-        if mode=='text':
-            repeat=integer(data,'repeat',1,100); suffix=integer(data,'suffix',0,64)
-            text=data.get('text','')
-            if not isinstance(text,str) or not any(c.isalnum() for c in text): raise ValueError('Enter a paragraph containing words or numbers.')
-            if len(text)>30000: raise ValueError('Text is too long (maximum 30,000 characters).')
+        if mode == 'text':
+            repeat = integer(data, 'repeat', 1, 100)
+            suffix = integer(data, 'suffix', 0, 64)
+            text = data.get('text', '')
+            if not isinstance(text, str) or not any(c.isalnum() for c in text):
+                raise ValueError('Enter a paragraph containing words or numbers.')
+            if len(text) > 30000:
+                raise ValueError('Text is too long (maximum 30,000 characters).')
             # Same word splitting rule as Rust, for an early capacity check.
-            words=[w for w in text.split() if any(c.isalnum() for c in w)]
-            if len(words)+suffix > blocks*bs: raise ValueError('One request exceeds cache capacity. Increase blocks or shorten the text.')
-            path=Path(temp)/'input.txt'; path.write_text(text,encoding='utf-8')
-            args+=['--text-file',str(path),'--repeat',str(repeat),'--suffix-words',str(suffix),'--show-tokens']
+            words = [w for w in text.split() if any(c.isalnum() for c in w)]
+            if len(words) + suffix > blocks * bs:
+                raise ValueError('One request exceeds cache capacity. Increase blocks or shorten the text.')
+            path = Path(temp) / 'input.txt'
+            path.write_text(text, encoding='utf-8')
+            args += ['--text-file', str(path), '--repeat', str(repeat),
+                     '--suffix-words', str(suffix), '--show-tokens']
+            out, ms = _sim(args)
+            rows, details, vocab = parse_text(out, blocks, bs)
+            for r in rows:
+                r['elapsed_ms'] = ms
+        elif mode == 'prompts':
+            prompts = _validate_prompts(data.get('prompts', ''))
+            args += ['--prompts', prompts]
+            out, ms = _sim(args)
+            rows, details = parse_prompts(out, blocks, bs, ms)
+            vocab = []
         else:
-            if workload not in WORKLOADS: raise ValueError('Invalid workload.')
-            args+=['--workload',workload,'--seed',str(integer(data,'seed',0,2147483647)),'--csv']
-        p=subprocess.run([executable(),*args],cwd=ROOT,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=120)
-    if p.returncode: raise RuntimeError('Simulator failed. If memory is insufficient, increase capacity.\n'+p.stderr[-3500:])
-    if mode=='text': rows, details, vocab=parse_text(p.stdout,blocks,bs)
-    else: rows, details, vocab=parse_csv(p.stdout),[],[]
-    return dict(rows=rows,details=details,vocab=vocab,raw=p.stdout,command='sim '+' '.join('input.txt' if a.endswith('input.txt') else a for a in args),verified=data.get('verify') is not False)
+            sel = _selected_workloads(data)
+            args += ['--workload', 'all', '--seed', str(integer(data, 'seed', 0, 2147483647)), '--csv']
+            out, ms = _sim(args)
+            rows = [r for r in parse_csv(out) if r['workload'] in sel]
+            if not rows:
+                raise RuntimeError('No CSV rows returned by simulator.')
+            details, vocab = [], []
+    return dict(rows=rows, details=details, vocab=vocab, raw=out,
+                command='sim ' + ' '.join('input.txt' if a.endswith('input.txt') else (a[:60] + '\u2026' if len(a) > 64 else a) for a in args),
+                verified=data.get('verify') is not False)
+
+
+def run(data):
+    blocks = integer(data, 'blocks', 1, 1024)
+    return execute(data, blocks)
+
+
+def sweep(data):
+    """Re-run the same config at 32/64/128/256 blocks plus the current value."""
+    blocks = integer(data, 'blocks', 1, 1024)
+    targets = sorted(set(SWEEP_BLOCKS + [blocks]))
+    sweep_rows, base = [], None
+    for b in targets:
+        r = execute(data, b)
+        sweep_rows.append({'blocks': b, 'rows': r['rows']})
+        if b == blocks:
+            base = r
+    base['sweep'] = sweep_rows
+    return base
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -104,14 +225,18 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path=='/example': self.send_data((ROOT/'examples'/'large_context.txt').read_bytes(),'text/plain; charset=utf-8')
         else: self.send_error(404)
     def do_POST(self):
-        if self.path!='/run': self.send_error(404); return
+        if self.path not in ('/run', '/sweep'):
+            self.send_error(404)
+            return
         try:
-            size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<=150000: raise ValueError('Invalid request size.')
-            data=json.loads(self.rfile.read(size)); result=run(data)
-            self.send_data(json.dumps(result).encode(),'application/json')
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 < size <= 500000:
+                raise ValueError('Invalid request size.')
+            data = json.loads(self.rfile.read(size))
+            result = run(data) if self.path == '/run' else sweep(data)
+            self.send_data(json.dumps(result).encode(), 'application/json')
         except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired, TypeError, KeyError) as e:
-            self.send_data(json.dumps({'error':str(e)}).encode(),'application/json',400)
+            self.send_data(json.dumps({'error': str(e)}).encode(), 'application/json', 400)
 
 if __name__=='__main__':
     server=ThreadingHTTPServer(('127.0.0.1',8765),Handler)

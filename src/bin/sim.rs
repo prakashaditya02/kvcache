@@ -269,23 +269,25 @@ fn run_custom_workload(args: &Args) -> Result<(), String> {
 
             if args.csv {
                 println!(
-                    "custom,{} blocks={} block_size={} request={} prompt_tokens={} hit_rate={}% evictions={}",
+                    "custom,{} blocks={} block_size={} request={} prompt_tokens={} matched={} hit_rate={}% evictions={}",
                     strategy,
                     args.blocks,
                     args.block_size,
                     req_idx + 1,
                     prompt.len(),
+                    matched,
                     hit_pct,
                     stats.evictions
                 );
             } else {
                 println!(
-                    "workload=custom strategy={} blocks={} block_size={} request={} prompt_tokens={} hit%={}% evictions={}",
+                    "workload=custom strategy={} blocks={} block_size={} request={} prompt_tokens={} matched={} hit%={}% evictions={}",
                     strategy,
                     args.blocks,
                     args.block_size,
                     req_idx + 1,
                     prompt.len(),
+                    matched,
                     hit_pct,
                     stats.evictions
                 );
