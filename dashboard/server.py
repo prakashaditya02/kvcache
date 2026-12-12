@@ -151,7 +151,7 @@ def execute(data, blocks):
         raise ValueError('Choose a cache capacity of at most 65,536 token slots.')
     strategy = data.get('strategy')
     mode = data.get('mode')
-    if strategy not in ('hash', 'radix', 'both'):
+    if strategy not in ('hash', 'radix', 'hybrid', 'cost', 'both', 'all'):
         raise ValueError('Invalid strategy.')
     if mode not in ('text', 'workload', 'prompts'):
         raise ValueError('Invalid mode.')

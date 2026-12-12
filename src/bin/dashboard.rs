@@ -17,7 +17,9 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
 use kvcache::sim::{all_workloads, build_text_workload, run_workload_verbose, WordTokenizer, Workload};
-use kvcache::{CacheConfig, HashChainCache, KvConfig, PrefixCache, RadixCache};
+use kvcache::{
+    CacheConfig, CostAwareCache, HashChainCache, HybridCache, KvConfig, PrefixCache, RadixCache,
+};
 
 const PAGE: &str = include_str!("dashboard.html");
 
@@ -221,6 +223,9 @@ fn strategies(params: &HashMap<String, String>) -> Vec<&'static str> {
     match get(params, "strategy", "both").as_str() {
         "hash" => vec!["hash-chain"],
         "radix" => vec!["radix"],
+        "hybrid" => vec!["hybrid"],
+        "cost" => vec!["cost-aware"],
+        "all" => vec!["hash-chain", "radix", "hybrid", "cost-aware"],
         _ => vec!["hash-chain", "radix"],
     }
 }
@@ -237,6 +242,8 @@ fn run_one(
     let mut cache: Box<dyn PrefixCache> = match strategy {
         "hash-chain" => Box::new(HashChainCache::new(cfg)),
         "radix" => Box::new(RadixCache::new(cfg)),
+        "hybrid" => Box::new(HybridCache::new(cfg)),
+        "cost-aware" => Box::new(CostAwareCache::new(cfg)),
         _ => return Err(format!("unknown strategy {strategy}")),
     };
     let verbose =

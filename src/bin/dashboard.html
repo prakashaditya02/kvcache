@@ -6,7 +6,7 @@
 <title>kvcache — simulation dashboard</title>
 <style>
   :root { --bg:#0f1419; --panel:#1a222c; --border:#2c3a48; --txt:#e8eef4; --mut:#9fb0c0;
-          --acc:#4cc38a; --acc2:#6aa8ff; --warn:#ffb454; }
+          --acc:#4cc38a; --acc2:#6aa8ff; --acc3:#e2a34e; --acc4:#c07fe0; --warn:#ffb454; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.45 system-ui,sans-serif; }
   header { padding:18px 24px; border-bottom:1px solid var(--border); }
@@ -41,7 +41,7 @@
   .bars { display:flex; align-items:flex-end; gap:2px; height:110px; background:#0d1319;
     border:1px solid var(--border); border-radius:8px; padding:8px; overflow-x:auto; margin-top:8px; }
   .bar { min-width:8px; flex:1; border-radius:3px 3px 0 0; }
-  .bar.h { background:var(--acc); } .bar.r { background:var(--acc2); }
+  .bar.h { background:var(--acc); } .bar.r { background:var(--acc2); } .bar.y { background:var(--acc3); } .bar.c { background:var(--acc4); }
   .legend { color:var(--mut); font-size:12px; margin-top:6px; }
   .legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 4px 0 10px; }
   #status { color:var(--warn); min-height:1.2em; margin-top:8px; }
@@ -52,7 +52,7 @@
 <body>
 <header>
   <h1>kvcache — simulation dashboard</h1>
-  <p>hash-chain vs radix prefix cache · hit rate, prefill, evictions · all parameters configurable, custom texts supported</p>
+  <p>hash-chain vs radix vs hybrid vs cost-aware prefix cache · hit rate, prefill, evictions · all parameters configurable, custom texts supported</p>
 </header>
 <main>
   <section>
@@ -61,8 +61,11 @@
       <label>Backend strategy</label>
       <select id="strategy">
         <option value="both" selected>both (compare)</option>
+        <option value="all">all (compare 4 backends)</option>
         <option value="hash">hash-chain (vLLM-style)</option>
         <option value="radix">radix</option>
+        <option value="hybrid">hybrid (hash lookup + shielded prefixes)</option>
+        <option value="cost">cost-aware (frequency × cost / memory)</option>
       </select>
       <label>Capacity: <span id="blocksVal">256</span> blocks</label>
       <input type="range" id="blocks" min="16" max="1024" step="16" value="256">
@@ -175,10 +178,11 @@ function render(data){
   $('charts').innerHTML = R.map((r,i)=>{
     const bars = r.matched.map((m,k)=>{
       const len = r.prompt_lens[k]||1, pct = (m/len*100);
-      const cls = r.strategy==='radix' ? 'r' : 'h';
+      const cls = ({'hash-chain':'h','radix':'r','hybrid':'y','cost-aware':'c'})[r.strategy] || 'h';
+      const col = ({'hash-chain':'var(--acc)','radix':'var(--acc2)','hybrid':'var(--acc3)','cost-aware':'var(--acc4)'})[r.strategy] || 'var(--acc)';
       return `<div class="bar ${cls}" style="height:${Math.max(3,pct)}%" title="req ${k+1}: ${m}/${len} = ${pct.toFixed(1)}%"></div>`;
     }).join('');
-    return `<div class="legend"><i style="background:${r.strategy==='radix'?'var(--acc2)':'var(--acc)'}"></i>${r.workload} · ${r.strategy} — per-request hit% (req 1 cold, 2..N steady)</div><div class="bars">${bars}</div>`;
+    return `<div class="legend"><i style="background:${col}"></i>${r.workload} · ${r.strategy} — per-request hit% (req 1 cold, 2..N steady)</div><div class="bars">${bars}</div>`;
   }).join('');
 }
 $('run').onclick = async () => {
