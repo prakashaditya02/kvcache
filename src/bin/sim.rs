@@ -5,7 +5,9 @@ use kvcache::sim::{
     all_workloads, build_text_workload, run_workload, run_workload_verbose, RunReport,
     WordTokenizer, Workload,
 };
-use kvcache::{CacheConfig, HashChainCache, HybridCache, KvConfig, PrefixCache, RadixCache};
+use kvcache::{
+    CacheConfig, CostAwareCache, HashChainCache, HybridCache, KvConfig, PrefixCache, RadixCache,
+};
 
 struct Args {
     strategy: String,
@@ -30,7 +32,7 @@ Replay a deterministic workload through the KV prefix-cache backends and
 report hit rate, wasted prefill, and eviction behaviour.
 
 Options:
-  --strategy hash|radix|hybrid|both|all   Backend(s) to run (default: both)
+  --strategy hash|radix|hybrid|cost|both|all   Backend(s) to run (default: both)
   --blocks N                   Cache capacity in blocks (default: 256)
   --block-size N               Tokens per block (default: 16)
   --workload NAME|all          Workload to run (default: all)
@@ -153,7 +155,7 @@ fn parse_args() -> Result<Args, String> {
         return Err("--repeat must be positive".into());
     }
     match args.strategy.as_str() {
-        "hash" | "radix" | "hybrid" | "both" | "all" => {}
+        "hash" | "radix" | "hybrid" | "cost" | "both" | "all" => {}
         other => return Err(format!("unknown strategy {other}")),
     }
     Ok(args)
@@ -201,7 +203,8 @@ fn run_custom_workload(args: &Args) -> Result<(), String> {
         "hash" => &["hash-chain"],
         "radix" => &["radix"],
         "hybrid" => &["hybrid"],
-        "all" => &["hash-chain", "radix", "hybrid"],
+        "cost" => &["cost-aware"],
+        "all" => &["hash-chain", "radix", "hybrid", "cost-aware"],
         _ => &["hash-chain", "radix"],
     };
 
@@ -224,6 +227,7 @@ fn run_custom_workload(args: &Args) -> Result<(), String> {
             "hash-chain" => Box::new(HashChainCache::new(cfg)),
             "radix" => Box::new(RadixCache::new(cfg)),
             "hybrid" => Box::new(HybridCache::new(cfg)),
+            "cost-aware" => Box::new(CostAwareCache::new(cfg)),
             _ => unreachable!(),
         };
 
@@ -360,7 +364,8 @@ fn run_text_workload(args: &Args) -> Result<(), String> {
         "hash" => &["hash-chain"],
         "radix" => &["radix"],
         "hybrid" => &["hybrid"],
-        "all" => &["hash-chain", "radix", "hybrid"],
+        "cost" => &["cost-aware"],
+        "all" => &["hash-chain", "radix", "hybrid", "cost-aware"],
         _ => &["hash-chain", "radix"],
     };
 
@@ -370,6 +375,7 @@ fn run_text_workload(args: &Args) -> Result<(), String> {
             "hash-chain" => Box::new(HashChainCache::new(cfg)),
             "radix" => Box::new(RadixCache::new(cfg)),
             "hybrid" => Box::new(HybridCache::new(cfg)),
+            "cost-aware" => Box::new(CostAwareCache::new(cfg)),
             _ => unreachable!(),
         };
         let verbose = run_workload_verbose(strategy, &mut *cache, &wl, args.verify)
@@ -438,7 +444,8 @@ fn run() -> Result<(), String> {
         "hash" => &["hash-chain"],
         "radix" => &["radix"],
         "hybrid" => &["hybrid"],
-        "all" => &["hash-chain", "radix", "hybrid"],
+        "cost" => &["cost-aware"],
+        "all" => &["hash-chain", "radix", "hybrid", "cost-aware"],
         _ => &["hash-chain", "radix"],
     };
 
@@ -460,6 +467,7 @@ fn run() -> Result<(), String> {
                 "hash-chain" => Box::new(HashChainCache::new(cfg)),
                 "radix" => Box::new(RadixCache::new(cfg)),
                 "hybrid" => Box::new(HybridCache::new(cfg)),
+                "cost-aware" => Box::new(CostAwareCache::new(cfg)),
                 _ => unreachable!(),
             };
             let report = run_workload(strategy, &mut *cache, wl, args.verify)

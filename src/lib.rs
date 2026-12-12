@@ -12,6 +12,7 @@
 
 pub mod block;
 pub mod cache;
+pub mod cost_aware;
 pub mod hash;
 pub mod hash_chain;
 pub mod hybrid;
@@ -25,6 +26,7 @@ pub type SeqId = u64;
 
 pub use block::{BlockId, BlockPool};
 pub use cache::{CacheConfig, CacheError, CacheStats, KvConfig, PrefixCache};
+pub use cost_aware::CostAwareCache;
 pub use hash_chain::HashChainCache;
 pub use hybrid::HybridCache;
 pub use kv::{KvForTokens, ToyModel};
