@@ -84,10 +84,12 @@ def _selected_workloads(data):
     """Workload multi-select: a list of benchmark names, or all of them."""
     wls = data.get('workloads')
     if isinstance(wls, list) and wls:
+        if 'all' in wls:
+            return WORKLOAD_LIST
         sel = [w for w in wls if w in WORKLOAD_LIST]
         if not sel:
             raise ValueError('Invalid workloads.')
-        if 'all' in wls or len(sel) == len(WORKLOAD_LIST):
+        if len(sel) == len(WORKLOAD_LIST):
             return WORKLOAD_LIST
         return sel
     workload = data.get('workload', 'all')
